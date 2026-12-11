@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Route, Routes, useParams } from "react-router-dom";
 import { createReservation, getEvent, getEvents, getMyReservations, payReservation } from "./api";
 import type { Concert, Reservation, TicketTier } from "./types";
@@ -53,6 +53,7 @@ function Details() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const pendingRequest = useRef<{ selection: string; key: string } | null>(null);
 
   useEffect(() => {
     if (eventId) getEvent(eventId).then(setEvent).catch((err: Error) => setError(err.message)).finally(() => setLoading(false));
@@ -66,9 +67,13 @@ function Details() {
     const tickets = event.inventory
       .filter((tier) => quantities[tier.tier] > 0)
       .map((tier) => ({ tier: tier.tier, quantity: quantities[tier.tier]! }));
+    const selection = JSON.stringify({ eventId: event.id, tickets });
+    if (pendingRequest.current?.selection !== selection) {
+      pendingRequest.current = { selection, key: crypto.randomUUID() };
+    }
     setSubmitting(true);
     setError("");
-    try { setReservation(await createReservation(event.id, tickets)); }
+    try { setReservation(await createReservation(event.id, tickets, pendingRequest.current.key)); }
     catch (err) { setError((err as Error).message); }
     finally { setSubmitting(false); }
   }
@@ -91,7 +96,7 @@ function Details() {
                 <div className="stepper">
                   <button aria-label={`Decrease ${tierLabels[tier.tier]}`} onClick={() => setQuantities((q) => ({ ...q, [tier.tier]: Math.max(0, q[tier.tier] - 1) }))}>−</button>
                   <span>{quantities[tier.tier]}</span>
-                  <button aria-label={`Increase ${tierLabels[tier.tier]}`} disabled={quantities[tier.tier] >= tier.availableQuantity} onClick={() => setQuantities((q) => ({ ...q, [tier.tier]: q[tier.tier] + 1 }))}>+</button>
+                  <button aria-label={`Increase ${tierLabels[tier.tier]}`} disabled={quantities[tier.tier] >= Math.min(tier.availableQuantity, 20)} onClick={() => setQuantities((q) => ({ ...q, [tier.tier]: q[tier.tier] + 1 }))}>+</button>
                 </div>
               </div>
             ))}
@@ -106,6 +111,7 @@ function Details() {
 function ReservationView({ reservation, onUpdate }: { reservation: Reservation; onUpdate: (value: Reservation) => void }) {
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.floor((new Date(reservation.expiresAt).getTime() - Date.now()) / 1000)));
   const [error, setError] = useState("");
+  const [paying, setPaying] = useState(false);
   useEffect(() => {
     if (reservation.status !== "PENDING") return;
     const timer = setInterval(() => setSeconds(Math.max(0, Math.floor((new Date(reservation.expiresAt).getTime() - Date.now()) / 1000))), 1000);
@@ -113,8 +119,12 @@ function ReservationView({ reservation, onUpdate }: { reservation: Reservation; 
   }, [reservation]);
 
   async function pay(outcome: "SUCCESS" | "FAILED") {
+    if (paying) return;
+    setPaying(true);
     setError("");
-    try { onUpdate(await payReservation(reservation.id, outcome)); } catch (err) { setError((err as Error).message); }
+    try { onUpdate(await payReservation(reservation.id, outcome)); }
+    catch (err) { setError((err as Error).message); }
+    finally { setPaying(false); }
   }
   const minute = Math.floor(seconds / 60);
   const second = String(seconds % 60).padStart(2, "0");
@@ -125,7 +135,8 @@ function ReservationView({ reservation, onUpdate }: { reservation: Reservation; 
       {reservation.status === "PENDING" && <div className="countdown">Hold expires in <strong>{minute}:{second}</strong></div>}
       <div className="reservation-items">{reservation.items.map((item) => <div key={item.id}><span>{item.quantity} × {tierLabels[item.tier]}</span><strong>${(Number(item.unitPrice) * item.quantity).toFixed(2)}</strong></div>)}</div>
       <div className="reservation-total"><span>Total</span><strong>${Number(reservation.totalAmount).toFixed(2)}</strong></div>
-      {reservation.status === "PENDING" && seconds > 0 && <div className="payment-actions"><button className="primary" onClick={() => void pay("SUCCESS")}>Simulate successful payment</button><button className="secondary" onClick={() => void pay("FAILED")}>Simulate failed payment</button></div>}
+      {reservation.status === "PENDING" && seconds > 0 && <div className="payment-actions"><button className="primary" disabled={paying} onClick={() => void pay("SUCCESS")}>Simulate successful payment</button><button className="secondary" disabled={paying} onClick={() => void pay("FAILED")}>Simulate failed payment</button></div>}
+      {reservation.status === "PENDING" && seconds === 0 && <div className="alert error">This reservation has expired. Please select tickets again.</div>}
       {reservation.status === "CONFIRMED" && <div className="alert success">Payment successful. Your tickets are confirmed.</div>}
       {reservation.status === "FAILED" && <div className="alert error">Payment failed. The inventory hold was released.</div>}
       {reservation.status === "EXPIRED" && <div className="alert error">This reservation expired and its tickets were released.</div>}

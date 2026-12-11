@@ -12,10 +12,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const getEvents = () => request<Concert[]>(`${API}/events`);
 export const getEvent = (id: string) => request<Concert>(`${API}/events/${id}`);
 
-export function createReservation(eventId: string, tickets: { tier: string; quantity: number }[]) {
+export function createReservation(eventId: string, tickets: { tier: string; quantity: number }[], idempotencyKey: string) {
   return request<Reservation>(`${API}/reservations`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({ eventId, userId: "demo-user", tickets })
   });
 }

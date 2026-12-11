@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TicketTier {
+  VIP
+  FRONT_ROW
+  GENERAL_ADMISSION
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+model User {
+  id          String        @id @default(cuid())
+  name        String
+  createdAt   DateTime      @default(now())
+  reservations Reservation[]
+}
+
+model Event {
+  id          String           @id @default(cuid())
+  name        String
+  artist      String
+  venue       String
+  location    String
+  description String
+  eventDate   DateTime
+  createdAt   DateTime         @default(now())
+  inventory   TicketInventory[]
+
+  @@index([eventDate])
+}
+
+model TicketInventory {
+  id                String            @id @default(cuid())
+  eventId           String
+  tier              TicketTier
+  price             Decimal           @db.Decimal(10, 2)
+  totalQuantity     Int
+  availableQuantity Int
+  event             Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  reservationItems  ReservationItem[]
+
+  @@unique([eventId, tier])
+  @@index([eventId])
+}
+
+model Reservation {
+  id             String             @id @default(cuid())
+  userId         String
+  status         ReservationStatus  @default(PENDING)
+  idempotencyKey String
+  totalAmount    Decimal            @db.Decimal(10, 2)
+  expiresAt      DateTime
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  user           User               @relation(fields: [userId], references: [id])
+  items          ReservationItem[]
+  payments       Payment[]
+
+  @@unique([idempotencyKey])
+  @@index([status, expiresAt])
+  @@index([userId])
+}
+
+model ReservationItem {
+  id            String          @id @default(cuid())
+  reservationId String
+  inventoryId   String
+  tier          TicketTier
+  quantity      Int
+  unitPrice     Decimal         @db.Decimal(10, 2)
+  reservation   Reservation     @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  inventory     TicketInventory @relation(fields: [inventoryId], references: [id])
+
+  @@unique([reservationId, inventoryId])
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  reservationId String
+  status        PaymentStatus
+  amount        Decimal       @db.Decimal(10, 2)
+  createdAt     DateTime      @default(now())
+  reservation   Reservation   @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@index([reservationId, createdAt])
+}

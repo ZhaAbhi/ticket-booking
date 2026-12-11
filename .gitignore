@@ -1,0 +1,14 @@
+.env
+.env.*
+!backend/.env.example
+*.pem
+*.key
+secrets/
+credentials/
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+backend/src/generated/
+.DS_Store

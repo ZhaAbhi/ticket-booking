@@ -5,9 +5,9 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js",
+    "start": "node dist/src/server.js",
     "test": "vitest run --exclude '**/*.concurrency.test.ts'",
-    "test:concurrency": "DATABASE_URL='postgresql://abhishek@localhost:5432/ticket_booking_test' TEST_DATABASE_URL='postgresql://abhishek@localhost:5432/ticket_booking_test' vitest run src/booking.concurrency.test.ts",
+    "test:concurrency": "vitest run src/booking.concurrency.test.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "tsx prisma/seed.ts"

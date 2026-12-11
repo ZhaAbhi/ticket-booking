@@ -1,16 +1,14 @@
 import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 
-type TransactionClient = Omit<Parameters<Parameters<typeof prisma.$transaction>[0]>[0], never>;
-
-export async function expireReservationInTransaction(tx: any, reservationId: string) {
+export async function expireReservationInTransaction(tx: Prisma.TransactionClient, reservationId: string) {
   const reservation = await tx.reservation.findUnique({
     where: { id: reservationId },
     include: { items: true }
   });
   if (!reservation || reservation.status !== "PENDING") return reservation;
 
-  const inventoryIds = [...new Set(reservation.items.map((item: { inventoryId: string }) => item.inventoryId))].sort();
+  const inventoryIds = [...new Set(reservation.items.map((item) => item.inventoryId))].sort();
   if (inventoryIds.length > 0) {
     await tx.$queryRaw(Prisma.sql`
       SELECT "id" FROM "TicketInventory"

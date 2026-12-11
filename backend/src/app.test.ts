@@ -20,6 +20,15 @@ describe("API validation", () => {
     expect(response.status).toBe(400);
   });
 
+  it("rejects malformed JSON", async () => {
+    const response = await request(app)
+      .post("/api/reservations")
+      .set("Content-Type", "application/json")
+      .send('{"broken":');
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe("Malformed JSON");
+  });
+
   it("returns health status", async () => {
     const response = await request(app).get("/api/health");
     expect(response.status).toBe(200);

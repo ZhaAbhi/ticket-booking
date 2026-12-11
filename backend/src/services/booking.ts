@@ -9,11 +9,29 @@ export type BookingRequest = {
 };
 
 export async function createReservation(input: BookingRequest, idempotencyKey: string) {
-  try {
-    return await prisma.$transaction(async (tx) => {
-      // A unique idempotency key is the database authority for duplicate retries.
-      const existing = await tx.reservation.findUnique({ where: { idempotencyKey }, include: { items: true, payments: true } });
-      if (existing) return existing;
+  return prisma.$transaction(async (tx) => {
+      // Serialize retries for the same key before checking inventory. The unique
+      // constraint remains the final authority if another writer bypasses this code.
+      await tx.$queryRaw(Prisma.sql`
+        SELECT pg_advisory_xact_lock(hashtextextended(${idempotencyKey}, 0))::text
+      `);
+      const existing = await tx.reservation.findUnique({
+        where: { idempotencyKey },
+        include: { items: { include: { inventory: { select: { eventId: true } } } }, payments: true }
+      });
+      if (existing) {
+        const matches = existing.userId === input.userId &&
+          existing.items.length === input.tickets.length &&
+          existing.items.every((item) =>
+            item.inventory.eventId === input.eventId &&
+            input.tickets.some((ticket) => ticket.tier === item.tier && ticket.quantity === item.quantity)
+          );
+        if (!matches) throw new ApiError(409, "Idempotency key already used for a different request");
+        return {
+          ...existing,
+          items: existing.items.map(({ inventory: _inventory, ...item }) => item)
+        };
+      }
 
       const event = await tx.event.findUnique({ where: { id: input.eventId } });
       if (!event) throw new ApiError(404, "Event not found");
@@ -22,7 +40,7 @@ export async function createReservation(input: BookingRequest, idempotencyKey: s
       const inventories = await tx.ticketInventory.findMany({
         where: { eventId: input.eventId, tier: { in: input.tickets.map((ticket) => ticket.tier) } }
       });
-      const inventoryByTier = new Map(inventories.map((inventory) => [inventory.tier, inventory]));
+      let inventoryByTier = new Map(inventories.map((inventory) => [inventory.tier, inventory]));
       for (const requested of input.tickets) {
         if (!inventoryByTier.has(requested.tier)) throw new ApiError(400, `Invalid ticket tier: ${requested.tier}`);
       }
@@ -35,14 +53,18 @@ export async function createReservation(input: BookingRequest, idempotencyKey: s
         ORDER BY "id" FOR UPDATE
       `);
 
-      let total = 0;
+      // READ COMMITTED gives this second read a fresh snapshot after any lock
+      // wait, so availability and price reflect the rows we actually locked.
+      const lockedInventories = await tx.ticketInventory.findMany({ where: { id: { in: inventoryIds } } });
+      inventoryByTier = new Map(lockedInventories.map((inventory) => [inventory.tier, inventory]));
+      let total = new Prisma.Decimal(0);
       for (const requested of input.tickets) {
         const inventory = inventoryByTier.get(requested.tier);
         if (!inventory) throw new ApiError(400, `Invalid ticket tier: ${requested.tier}`);
         if (inventory.availableQuantity < requested.quantity) {
           throw new ApiError(409, `Insufficient inventory for ${requested.tier}`);
         }
-        total += Number(inventory.price) * requested.quantity;
+        total = total.plus(inventory.price.mul(requested.quantity));
       }
 
       // Conditional updates plus the database check constraint prevent negative inventory.
@@ -63,7 +85,7 @@ export async function createReservation(input: BookingRequest, idempotencyKey: s
           userId: input.userId,
           idempotencyKey,
           status: "PENDING",
-          totalAmount: new Prisma.Decimal(total.toFixed(2)),
+          totalAmount: total,
           expiresAt
         }
       });
@@ -85,15 +107,5 @@ export async function createReservation(input: BookingRequest, idempotencyKey: s
         where: { id: reservation.id },
         include: { items: true, payments: true }
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      const existing = await prisma.reservation.findUnique({
-        where: { idempotencyKey },
-        include: { items: true, payments: true }
-      });
-      if (existing) return existing;
-    }
-    throw error;
-  }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10_000, timeout: 20_000 });
 }
